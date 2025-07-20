@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bitburner MCP Dashboard</title>
+    
+    <!-- Bootstrap CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" rel="stylesheet">
+    
+    <style>
+        body {
+            background: linear-gradient(135deg, #0a0a0a 0%, #1a1a1a 100%);
+            color: #e0e0e0;
+            font-family: 'Courier New', monospace;
+            min-height: 100vh;
+        }
+        
+        .navbar {
+            background: rgba(0, 255, 0, 0.1) !important;
+            border-bottom: 2px solid #00ff00;
+        }
+        
+        .navbar-brand {
+            color: #00ff00 !important;
+            font-weight: bold;
+        }
+        
+        .card {
+            background: rgba(0, 0, 0, 0.7);
+            border: 1px solid #333;
+            margin-bottom: 1rem;
+        }
+        
+        .card-header {
+            background: rgba(0, 255, 0, 0.1);
+            border-bottom: 1px solid #00ff00;
+            color: #00ff00;
+        }
+        
+        .status-connected {
+            color: #00ff00;
+        }
+        
+        .status-disconnected {
+            color: #ff4444;
+        }
+        
+        .event-item {
+            background: rgba(0, 0, 0, 0.5);
+            border: 1px solid #333;
+            border-radius: 8px;
+            margin-bottom: 0.75rem;
+            transition: all 0.3s ease;
+        }
+        
+        .event-item:hover {
+            border-color: #00ff00;
+            transform: translateY(-2px);
+        }
+        
+        .event-type-script_uploaded {
+            border-left: 4px solid #ffc107;
+        }
+        
+        .event-type-task_queued {
+            border-left: 4px solid #17a2b8;
+        }
+        
+        .event-type-task_completed {
+            border-left: 4px solid #28a745;
+        }
+        
+        .event-type-file_read {
+            border-left: 4px solid #6f42c1;
+        }
+        
+        .event-timestamp {
+            font-size: 0.85rem;
+            color: #888;
+        }
+        
+        .event-data {
+            background: rgba(0, 0, 0, 0.8);
+            border-radius: 4px;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9rem;
+            color: #e0e0e0;
+        }
+        
+        .badge-status {
+            font-size: 0.9rem;
+        }
+        
+        .no-events {
+            text-align: center;
+            color: #666;
+            padding: 3rem;
+            font-style: italic;
+        }
+        
+        .pulse {
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+    <!-- Navigation -->
+    <nav class="navbar navbar-dark">
+        <div class="container-fluid">
+            <span class="navbar-brand mb-0 h1">
+                <i class="bi bi-robot"></i> Bitburner MCP Dashboard
+            </span>
+            <span class="navbar-text">
+                Real-time monitoring of Claude Desktop ↔ Bitburner interactions
+            </span>
+        </div>
+    </nav>
+
+    <div class="container-fluid mt-4">
+        <!-- Status Cards -->
+        <div class="row mb-4">
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-body text-center">
+                        <h5 class="card-title">
+                            <i class="bi bi-controller"></i> Bitburner Connection
+                        </h5>
+                        <h3 id="bitburner-status" class="status-disconnected">
+                            <span class="pulse">Checking...</span>
+                        </h3>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-body text-center">
+                        <h5 class="card-title">
+                            <i class="bi bi-broadcast"></i> Dashboard Connection
+                        </h5>
+                        <h3 id="dashboard-status" class="status-disconnected">
+                            <span class="pulse">Connecting...</span>
+                        </h3>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Events Section -->
+        <div class="row">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="mb-0">
+                            <i class="bi bi-activity"></i> Recent Events 
+                            <span id="event-count" class="badge bg-secondary ms-2">0</span>
+                        </h5>
+                    </div>
+                    <div class="card-body" style="max-height: 70vh; overflow-y: auto;">
+                        <div id="events-container">
+                            <div class="no-events">
+                                <i class="bi bi-hourglass-split"></i><br>
+                                No events yet...
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bootstrap JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    
+    <script>
+        let ws;
+        let events = [];
+        let reconnectAttempts = 0;
+        const maxReconnectAttempts = 5;
+        
+        const eventsContainer = document.getElementById('events-container');
+        const bitburnerStatus = document.getElementById('bitburner-status');
+        const dashboardStatus = document.getElementById('dashboard-status');
+        const eventCount = document.getElementById('event-count');
+
+        function connectWebSocket() {
+            try {
+                ws = new WebSocket('ws://localhost:3002');
+                
+                ws.onopen = function() {
+                    console.log('Dashboard WebSocket connected');
+                    dashboardStatus.innerHTML = '<i class="bi bi-check-circle"></i> Connected';
+                    dashboardStatus.className = 'status-connected';
+                    reconnectAttempts = 0;
+                };
+
+                ws.onmessage = function(event) {
+                    const message = JSON.parse(event.data);
+                    
+                    if (message.type === 'initial') {
+                        events = message.data.events || [];
+                        updateBitburnerStatus(message.data.connected);
+                        renderEvents();
+                    } else if (message.type === 'event') {
+                        events.unshift(message.data);
+                        if (events.length > 100) events.pop();
+                        renderEvents();
+                        
+                        // Show notification for new events
+                        showEventNotification(message.data);
+                    }
+                };
+
+                ws.onclose = function() {
+                    console.log('Dashboard WebSocket disconnected');
+                    dashboardStatus.innerHTML = '<i class="bi bi-x-circle"></i> Disconnected';
+                    dashboardStatus.className = 'status-disconnected pulse';
+                    
+                    // Attempt to reconnect
+                    if (reconnectAttempts < maxReconnectAttempts) {
+                        reconnectAttempts++;
+                        setTimeout(connectWebSocket, 2000 * reconnectAttempts);
+                    }
+                };
+
+                ws.onerror = function(error) {
+                    console.error('WebSocket error:', error);
+                };
+                
+            } catch (error) {
+                console.error('Failed to connect WebSocket:', error);
+                dashboardStatus.innerHTML = '<i class="bi bi-exclamation-triangle"></i> Error';
+                dashboardStatus.className = 'status-disconnected';
+            }
+        }
+
+        function updateBitburnerStatus(connected) {
+            if (connected) {
+                bitburnerStatus.innerHTML = '<i class="bi bi-check-circle"></i> Connected';
+                bitburnerStatus.className = 'status-connected';
+            } else {
+                bitburnerStatus.innerHTML = '<i class="bi bi-x-circle"></i> Disconnected';
+                bitburnerStatus.className = 'status-disconnected pulse';
+            }
+        }
+
+        function renderEvents() {
+            eventCount.textContent = events.length;
+            
+            if (events.length === 0) {
+                eventsContainer.innerHTML = `
+                    <div class="no-events">
+                        <i class="bi bi-hourglass-split"></i><br>
+                        No events yet...
+                    </div>
+                `;
+                return;
+            }
+
+            eventsContainer.innerHTML = events.map(event => {
+                const timestamp = new Date(event.timestamp).toLocaleString();
+                const typeInfo = getEventTypeInfo(event.type);
+                
+                return `
+                    <div class="event-item event-type-${event.type}">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between align-items-start mb-2">
+                                <h6 class="mb-0">
+                                    <i class="bi bi-${typeInfo.icon}"></i>
+                                    <span class="badge ${typeInfo.badgeClass} me-2">${typeInfo.label}</span>
+                                </h6>
+                                <small class="event-timestamp">${timestamp}</small>
+                            </div>
+                            <div class="event-data p-3">
+                                <pre class="mb-0">${formatEventData(event)}</pre>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function getEventTypeInfo(type) {
+            const types = {
+                'script_uploaded': {
+                    label: 'Script Uploaded',
+                    icon: 'file-earmark-code',
+                    badgeClass: 'bg-warning'
+                },
+                'task_queued': {
+                    label: 'Task Queued',
+                    icon: 'list-task',
+                    badgeClass: 'bg-info'
+                },
+                'task_completed': {
+                    label: 'Task Completed',
+                    icon: 'check-circle',
+                    badgeClass: 'bg-success'
+                },
+                'file_read': {
+                    label: 'File Read',
+                    icon: 'file-text',
+                    badgeClass: 'bg-secondary'
+                }
+            };
+            return types[type] || { label: type, icon: 'file', badgeClass: 'bg-dark' };
+        }
+
+        function formatEventData(event) {
+            switch (event.type) {
+                case 'script_uploaded':
+                    return `Filename: ${event.data.filename}
+Content Length: ${event.data.contentLength} characters`;
+                
+                case 'task_queued':
+                    return `Task ID: ${event.data.taskId}
+Filename: ${event.data.filename}
+Arguments: ${JSON.stringify(event.data.args)}
+Queue Length: ${event.data.queueLength}`;
+                
+                case 'task_completed':
+                    const success = event.data.success ? '✅ Success' : '❌ Failed';
+                    const output = Array.isArray(event.data.output) 
+                        ? event.data.output.join('\n') 
+                        : event.data.output || 'No output';
+                    
+                    return `Task ID: ${event.data.taskId}
+Filename: ${event.data.filename}
+Status: ${success}
+Duration: ${event.data.duration}ms
+
+Output:
+${output}`;
+                
+                default:
+                    return JSON.stringify(event.data, null, 2);
+            }
+        }
+
+        function showEventNotification(event) {
+            // Optional: Add toast notifications for new events
+            if ('Notification' in window && Notification.permission === 'granted') {
+                const typeInfo = getEventTypeInfo(event.type);
+                new Notification(`Bitburner MCP: ${typeInfo.label}`, {
+                    body: `${event.data.filename || 'Event occurred'}`,
+                    icon: '/favicon.ico'
+                });
+            }
+        }
+
+        // Initialize
+        connectWebSocket();
+        
+        // Auto-refresh Bitburner connection status
+        setInterval(() => {
+            fetch('/health')
+                .then(r => r.json())
+                .then(data => updateBitburnerStatus(data.result.bitburnerConnected))
+                .catch(() => updateBitburnerStatus(false));
+        }, 5000);
+
+        // Request notification permission
+        if ('Notification' in window && Notification.permission === 'default') {
+            Notification.requestPermission();
+        }
+    </script>
+</body>
+</html>
